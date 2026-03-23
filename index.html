@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ISS Gravity Control</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        :root {
+            /* Палитра в стиле приборной панели МКС */
+            --space-bg: #050505;
+            --accent-blue: #007aff;
+            --iss-orange: #ff9500;
+            --glass-white: rgba(255, 255, 255, 0.1);
+            --text-main: #ffffff;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--space-bg);
+            /* Звездный фон для глубины */
+            background-image: 
+                radial-gradient(circle at 2px 2px, rgba(255,255,255,0.15) 1px, transparent 0);
+            background-size: 40px 40px;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+        }
+
+        .ui-overlay {
+            position: fixed;
+            top: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 100;
+            text-align: center;
+            pointer-events: none;
+            width: 100%;
+        }
+
+        h1 {
+            font-weight: 200;
+            font-size: 28px;
+            letter-spacing: 0.2em;
+            color: var(--text-main);
+            margin-bottom: 8px;
+            text-transform: uppercase;
+        }
+
+        .instruction {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.5);
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+        }
+
+        #permission-btn {
+            position: fixed;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 16px 32px;
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            border-radius: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(10px);
+            font-size: 14px;
+            font-weight: 500;
+            letter-spacing: 0.05em;
+            cursor: pointer;
+            z-index: 1000;
+            display: none;
+            transition: all 0.3s ease;
+        }
+
+        #permission-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            border-color: var(--accent-blue);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-overlay">
+        <h1>ISS Orbital Gravity</h1>
+        <p class="instruction">Telemetry: Active | Gyroscope: Ready</p>
+    </div>
+
+    <button id="permission-btn">INITIALIZE GRAVITY</button>
+    <div id="canvas-container"></div>
+
+    <script>
+        const { Engine, Render, Runner, Bodies, Composite, MouseConstraint, Mouse, Events } = Matter;
+
+        const CONFIG = {
+            items: [
+                { text: "ZARYA", color: "rgba(255,255,255,0.05)", border: "#007aff" },
+                { text: "UNITY", color: "rgba(255,255,255,0.05)", border: "#007aff" },
+                { text: "DESTINY", color: "#007aff", textColor: "#ffffff" },
+                { text: "COLUMBUS", color: "rgba(255,255,255,0.05)", border: "#ffffff" },
+                { text: "KIBO", color: "rgba(255,255,255,0.05)", border: "#ffffff" },
+                { text: "CUPOLA 🛰️", color: "#ff9500", textColor: "#000000" },
+                { text: "TRANQUILITY", color: "rgba(255,255,255,0.05)", border: "#007aff" },
+                { text: "QUEST", color: "rgba(255,255,255,0.05)", border: "#ffffff" },
+                { text: "PIRS", color: "rgba(255,255,255,0.05)", border: "#ff9500" },
+                { text: "SOLAR ARRAYS", color: "#1d1d1f", border: "#444", textColor: "#aaa" }
+            ],
+            style: {
+                padding: 50,
+                fontSize: 16
+            }
+        };
+
+        const engine = Engine.create();
+        const world = engine.world;
+        const container = document.getElementById('canvas-container');
+        
+        const render = Render.create({
+            element: container,
+            engine: engine,
+            options: {
+                width: window.innerWidth,
+                height: window.innerHeight,
+                background: 'transparent',
+                wireframes: false,
+                pixelRatio: window.devicePixelRatio
+            }
+        });
+
+        // Стены (делаем их функцией для ресайза)
+        let walls = [];
+        function createWalls() {
+            if (walls.length) Composite.remove(world, walls);
+            const t = 100;
+            walls = [
+                Bodies.rectangle(window.innerWidth/2, -t/2, window.innerWidth, t, { isStatic: true }),
+                Bodies.rectangle(window.innerWidth/2, window.innerHeight+t/2, window.innerWidth, t, { isStatic: true }),
+                Bodies.rectangle(-t/2, window.innerHeight/2, t, window.innerHeight, { isStatic: true }),
+                Bodies.rectangle(window.innerWidth+t/2, window.innerHeight/2, t, window.innerHeight, { isStatic: true })
+            ];
+            Composite.add(world, walls);
+        }
+        createWalls();
+
+        function createTexture(item, w, h) {
+            const drawing = document.createElement('canvas');
+            drawing.width = w * 2;
+            drawing.height = h * 2;
+            const ctx = drawing.getContext('2d');
+            ctx.scale(2, 2);
+
+            // Стеклянный эффект
+            ctx.fillStyle = item.color;
+            ctx.strokeStyle = item.border || 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 2;
+            
+            ctx.beginPath();
+            ctx.roundRect(2, 2, w-4, h-4, h/2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Текст (моноширинный для стиля "код")
+            ctx.fillStyle = item.textColor || "#ffffff";
+            ctx.font = `500 ${CONFIG.style.fontSize}px "SF Mono", "Fira Code", monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(item.text, w/2, h/2);
+
+            return drawing.toDataURL();
+        }
+
+        function createPhysicalText(item) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.font = `500 ${CONFIG.style.fontSize}px monospace`;
+            const textWidth = ctx.measureText(item.text).width;
+            const width = textWidth + CONFIG.style.padding;
+            const height = 44;
+
+            const body = Bodies.rectangle(
+                Math.random() * window.innerWidth, 
+                Math.random() * window.innerHeight, 
+                width, height, {
+                chamfer: { radius: height / 2 },
+                render: {
+                    sprite: { texture: createTexture(item, width, height) }
+                },
+                restitution: 0.6,
+                frictionAir: 0.03
+            });
+            return body;
+        }
+
+        const bodies = CONFIG.items.map(item => createPhysicalText(item));
+        Composite.add(world, bodies);
+
+        const mouse = Mouse.create(render.canvas);
+        const mouseConstraint = MouseConstraint.create(engine, {
+            mouse: mouse,
+            constraint: { stiffness: 0.1, render: { visible: false } }
+        });
+        Composite.add(world, mouseConstraint);
+
+        // Гироскоп
+        function updateGravity(event) {
+            engine.gravity.x = Math.min(Math.max(event.gamma / 35, -1.5), 1.5);
+            engine.gravity.y = Math.min(Math.max(event.beta / 35, -1.5), 1.5);
+        }
+
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            const btn = document.getElementById('permission-btn');
+            btn.style.display = 'block';
+            btn.onclick = () => {
+                DeviceOrientationEvent.requestPermission().then(res => {
+                    if (res === 'granted') {
+                        btn.style.display = 'none';
+                        window.addEventListener('deviceorientation', updateGravity);
+                    }
+                });
+            };
+        } else {
+            window.addEventListener('deviceorientation', updateGravity);
+        }
+
+        Render.run(render);
+        Runner.run(Runner.create(), engine);
+
+        window.addEventListener('resize', () => {
+            render.canvas.width = window.innerWidth;
+            render.canvas.height = window.innerHeight;
+            createWalls();
+        });
+    </script>
+</body>
+</html>
